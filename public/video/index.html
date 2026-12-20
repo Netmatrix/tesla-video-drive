@@ -86,6 +86,14 @@ select{background:#050510;border:1px solid #333;color:#e0e0e0;border-radius:4px;
   <div id="list"><div class="empty">Loading...</div></div>
 </div>
 
+<div class="p">
+  <h2>Upload from this device</h2>
+  <div class="row">
+    <input type="file" id="file" accept="video/*" style="flex:1;font-size:.75rem;min-width:0">
+    <button class="btn btn-sm" id="upload">Upload</button>
+  </div>
+</div>
+
 <div class="stat"><span id="st">Ready</span></div>
 
 <script src="/twitch-client/jsmpeg.min.js"></script>
@@ -339,6 +347,27 @@ select{background:#050510;border:1px solid #333;color:#e0e0e0;border-radius:4px;
   };
 
   $('refresh').onclick = loadList;
+
+  // Send a file from the phone straight into the server's videos folder.
+  $('upload').onclick = function () {
+    var f = $('file').files && $('file').files[0];
+    if (!f) { status('Choose a video first'); return; }
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/video/upload');
+    xhr.setRequestHeader('X-File-Name', encodeURIComponent(f.name));
+    xhr.upload.onprogress = function (e) {
+      if (e.lengthComputable) status('Uploading ' + Math.round(e.loaded / e.total * 100) + '%');
+    };
+    xhr.onload = function () {
+      try {
+        var d = JSON.parse(xhr.responseText);
+        if (d.ok) { status('Uploaded ' + d.name); $('file').value = ''; loadList(); }
+        else status('Upload error: ' + (d.error || '?'));
+      } catch (e) { status('Upload error'); }
+    };
+    xhr.onerror = function () { status('Upload failed'); };
+    xhr.send(f);
+  };
 
   // Keep the seek bar moving while a canvas stream plays.
   setInterval(function () {

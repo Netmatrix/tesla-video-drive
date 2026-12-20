@@ -177,6 +177,49 @@ function registerRoutes(app) {
     fs.createReadStream(file).pipe(res);
   });
 
+  // Upload a video straight from the phone browser into VIDEO_DIR.
+  // The body is streamed to disk (no buffering in memory), and the filename
+  // is sent in a header because a raw body carries no multipart metadata.
+  app.post('/api/video/upload', function (req, res) {
+    var raw = req.headers['x-file-name'];
+    var name = '';
+    try { name = decodeURIComponent(raw || ''); } catch (e) {}
+    if (!name || path.basename(name) !== name ||
+        !VIDEO_EXTS.has(path.extname(name).toLowerCase())) {
+      return res.status(400).json({ error: 'Invalid filename or extension' });
+    }
+
+    var target = path.join(VIDEO_DIR, name);
+    if (fs.existsSync(target)) {
+      var ext = path.extname(name);
+      var base = path.basename(name, ext);
+      var n = 1;
+      while (fs.existsSync(path.join(VIDEO_DIR, base + '-' + n + ext))) n++;
+      name = base + '-' + n + ext;
+      target = path.join(VIDEO_DIR, name);
+    }
+
+    var ws = fs.createWriteStream(target);
+    var size = 0;
+    var done = false;
+    function fail(err) {
+      if (done) return;
+      done = true;
+      try { ws.destroy(); } catch (e) {}
+      try { fs.unlinkSync(target); } catch (e) {}
+      res.status(500).json({ error: String(err && err.message || err) });
+    }
+    req.on('data', function (c) { size += c.length; });
+    req.on('error', fail);
+    ws.on('error', fail);
+    ws.on('finish', function () {
+      if (done) return;
+      done = true;
+      res.json({ ok: true, name: name, size: size });
+    });
+    req.pipe(ws);
+  });
+
   // MP3 audio companion for the drive-safe canvas player.
   app.get('/api/video/audio', function (req, res) {
     const file = resolveVideo(req.query.file);
