@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 
 const video = require('./video');
+const youtube = require('./youtube');
 
 const app = express();
 const PORT = process.env.PORT || 8742;
@@ -22,7 +23,7 @@ if (!fs.existsSync(PUBLIC_DIR)) {
 // Allow the Tesla browser (different origin/IP on the hotspot) to call the API.
 app.use(function (req, res, next) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type, X-File-Name');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   if (req.method === 'OPTIONS') return res.sendStatus(204);
   next();
@@ -32,6 +33,8 @@ app.use(express.static(PUBLIC_DIR));
 
 // Local video library (served to the car over the phone's WiFi hotspot)
 video.registerRoutes(app);
+// YouTube playback through the same canvas/audio pipeline
+youtube.registerRoutes(app);
 
 // ============================================================
 // PROBE: diagnostic report receiver
@@ -250,6 +253,7 @@ const server = app.listen(PORT, HOST, () => {
   const addresses = video.lanAddresses();
   if (!addresses.length) console.log(`  http://<phone-ip>:${PORT}/video/`);
   addresses.forEach((a) => console.log(`  http://${a.address}:${PORT}/video/  [${a.iface}]`));
+  addresses.forEach((a) => console.log(`  http://${a.address}:${PORT}/youtube/  [${a.iface}] (YouTube)`));
 });
 
 server.on('upgrade', (req, socket, head) => {
@@ -261,6 +265,10 @@ server.on('upgrade', (req, socket, head) => {
   } else if (url.pathname === '/ws/video') {
     wss.handleUpgrade(req, socket, head, (ws) => {
       video.handleWebSocket(ws, req);
+    });
+  } else if (url.pathname === '/ws/youtube') {
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      youtube.handleWebSocket(ws, req);
     });
   } else {
     socket.destroy();

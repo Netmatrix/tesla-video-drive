@@ -40,7 +40,7 @@ This project demonstrates how to work around these limitations using only what t
                     │    Node.js (Express)     │
                     │                         │
                     │  ┌───────────────────┐  │
-                    │  │ yt-dlp → Twitch   │  │
+                    │  │ yt-dlp → Twitch/YouTube   │  │
                     │  │ ffmpeg → MPEG1-TS │──┼──→ WSS
                     │  │ ffmpeg → MP3 audio│──┼──→ HTTP
                     │  └───────────────────┘  │
@@ -54,6 +54,7 @@ Pages:
 | `/probe/` | Browser capability diagnostic — tests APIs, codecs, WebGL, mic |
 | `/twitch-client/` | Full Twitch client — JSMpeg 30fps, OAuth, audio sync |
 | `/video/` | Local video library — streams the phone's own files to the Tesla over its WiFi hotspot |
+| `/youtube/` | Playback of any YouTube link through the same JSMpeg canvas pipeline (Drive-safe) |
 
 ## Requirements
 
@@ -156,6 +157,15 @@ ProxyTimeout 300
 | `WS` | `/ws/video?file=X&quality=720&start=0` | MPEG1-TS video stream via WebSocket |
 | `GET` | `/api/video/audio?file=X&start=0` | MP3 audio companion stream |
 | `GET` | `/api/video/file?file=X` | Raw file with HTTP Range support (native `<video>` mode) |
+| `POST` | `/api/video/upload` | Upload a video from the phone browser into `VIDEO_DIR` (raw body, `X-File-Name` header) |
+
+### YouTube
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/youtube/info?url=X&quality=720` | Title and duration of a YouTube link (resolved with yt-dlp) |
+| `WS` | `/ws/youtube?url=X&quality=720` | MPEG1-TS video stream via WebSocket (30 FPS canvas) |
+| `GET` | `/api/youtube/audio?url=X` | MP3 audio companion stream |
 
 ### Twitch
 
@@ -214,6 +224,16 @@ Serves video files stored on the phone (default `videos/`, configurable with `VI
 - **Native mode (Park only):** the raw file is served with HTTP Range support into a normal `<video>` element with native controls. Simpler and higher quality, but does not work while driving.
 
 If the car cannot reach the phone, check that the hotspot does not have **AP/client isolation** enabled (it blocks devices on the same hotspot from talking to each other) and that port `8742` is not firewalled.
+
+### YouTube (`/youtube/`)
+
+Plays any YouTube link (`watch?v=…`, `youtu.be/…`, `shorts/…`, `live/…`) through the same Drive-safe pipeline as the Twitch client:
+
+**Video**: `yt-dlp` resolves the page into direct DASH stream URLs → `ffmpeg` encodes to MPEG1-TS at 30fps → WebSocket → **JSMpeg** → canvas
+
+**Audio**: separate HTTP stream → `ffmpeg` encodes to MP3 → native `<audio>` element
+
+Only YouTube URLs are accepted (everything else is rejected server-side). Resolved stream URLs are cached for 10 minutes, so one Play press costs a single yt-dlp resolution instead of three. Quality presets (360–1080p) match the other players. Requires `yt-dlp` and `ffmpeg` on the server's PATH — or set `YT_DLP` / `FFMPEG` in the environment to non-standard locations. Some ffmpeg builds (notably static binaries) cannot resolve the CDN hostnames at all; in that case the server resolves the host itself and hands ffmpeg the IPv4 address with an explicit `Host:` header (disable with `YT_NO_IP_REWRITE=1`).
 
 ### Why MPEG1?
 
