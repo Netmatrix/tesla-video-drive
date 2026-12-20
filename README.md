@@ -2,7 +2,7 @@
 
 Stream live video in your Tesla while driving — bypassing the Drive Mode browser restriction.
 
-A diagnostic **probe** to map Tesla browser capabilities + a fully-functional **Twitch live stream client** using only what the embedded Chromium provides.
+A diagnostic **probe** to map Tesla browser capabilities, a fully-functional **Twitch live stream client**, and a **local video library** that streams the phone's own video files to the car over the phone's WiFi hotspot — all using only what the embedded Chromium provides.
 
 **Disclaimer**: Watching video while driving is **dangerous and illegal** in most jurisdictions. This project is purely a technical research exercise to explore the limits of Tesla's Drive Mode browser restrictions. Do not use it while operating a vehicle. The author assumes no responsibility for misuse.
 
@@ -53,6 +53,7 @@ Pages:
 |-----|-------------|
 | `/probe/` | Browser capability diagnostic — tests APIs, codecs, WebGL, mic |
 | `/twitch-client/` | Full Twitch client — JSMpeg 30fps, OAuth, audio sync |
+| `/video/` | Local video library — streams the phone's own files to the Tesla over its WiFi hotspot |
 
 ## Requirements
 
@@ -125,6 +126,8 @@ ProxyTimeout 300
 | `TWITCH_CLIENT_SECRET` | Twitch app client secret |
 | `TWITCH_REDIRECT_URI` | OAuth redirect URI (default: `http://localhost:8742/api/twitch/callback`) |
 | `YT_DLP` | yt-dlp binary path (default: `yt-dlp`) |
+| `HOST` | Bind address (default: `0.0.0.0` — required so the car can reach the phone over the hotspot) |
+| `VIDEO_DIR` | Folder with the videos to serve (default: `videos/`, created automatically) |
 
 ### Setting up Twitch OAuth
 
@@ -142,6 +145,17 @@ ProxyTimeout 300
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `POST` | `/api/probe-report` | Receive browser diagnostic data (JSON body) |
+
+### Local video library
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/videos` | List video files in `VIDEO_DIR` |
+| `GET` | `/api/network` | LAN addresses + port to open in the Tesla browser |
+| `GET` | `/api/video/meta?file=X` | Duration/resolution of a file (ffprobe) |
+| `WS` | `/ws/video?file=X&quality=720&start=0` | MPEG1-TS video stream via WebSocket |
+| `GET` | `/api/video/audio?file=X&start=0` | MP3 audio companion stream |
+| `GET` | `/api/video/file?file=X` | Raw file with HTTP Range support (native `<video>` mode) |
 
 ### Twitch
 
@@ -182,6 +196,24 @@ Uses a two-pipe architecture to bypass the `<video>` restriction:
 **Audio**: Separate HTTP stream → `ffmpeg` encodes to low-bitrate MP3 → native `<audio>` element (Tesla doesn't block audio)
 
 The video waits for audio to start playing before launching, then compensates for the audio endpoint's ~5s buffer delay by seeking forward.
+
+### Video Library (`/video/`)
+
+Serves video files stored on the phone (default `videos/`, configurable with `VIDEO_DIR`) to the Tesla browser over the WiFi hotspot the phone shares with the car.
+
+**Setup:**
+
+1. Put your videos (`.mp4`, `.mkv`, `.avi`, `.mov`, `.webm`, …) in `videos/` on the phone.
+2. Start the phone's WiFi hotspot and connect the Tesla to it.
+3. Run `npm start` on the phone (Termux or similar — the server binds `0.0.0.0`, so it is reachable from the hotspot network).
+4. The startup log prints the exact URL, e.g. `http://192.168.43.1:8742/video/`. Open it in the Tesla browser. The same URL is shown on the `/video/` page under **Open on the Tesla**.
+
+**Playback modes:**
+
+- **Canvas mode (default, Drive-safe):** `ffmpeg` transcodes the local file to MPEG1-TS at 30fps → WebSocket → JSMpeg decodes to a `<canvas>`; a separate MP3 stream feeds a native `<audio>` element for sound. This avoids the `<video>` element that Tesla pauses in Drive mode. Supports play/pause, seeking, quality (360–1080p) and volume.
+- **Native mode (Park only):** the raw file is served with HTTP Range support into a normal `<video>` element with native controls. Simpler and higher quality, but does not work while driving.
+
+If the car cannot reach the phone, check that the hotspot does not have **AP/client isolation** enabled (it blocks devices on the same hotspot from talking to each other) and that port `8742` is not firewalled.
 
 ### Why MPEG1?
 

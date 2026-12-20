@@ -3,3 +3,5 @@ node_modules/
 .live/
 probe-reports/
 youtube-cookies.txt
+videos/*
+!videos/.gitkeep

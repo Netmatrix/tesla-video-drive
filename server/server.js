@@ -2,8 +2,11 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 
+const video = require('./video');
+
 const app = express();
 const PORT = process.env.PORT || 8742;
+const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const YT_DLP = process.env.YT_DLP || 'yt-dlp';
 
@@ -16,7 +19,19 @@ if (!fs.existsSync(PUBLIC_DIR)) {
   fs.mkdirSync(PUBLIC_DIR, { recursive: true });
 }
 
+// Allow the Tesla browser (different origin/IP on the hotspot) to call the API.
+app.use(function (req, res, next) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
+
 app.use(express.static(PUBLIC_DIR));
+
+// Local video library (served to the car over the phone's WiFi hotspot)
+video.registerRoutes(app);
 
 // ============================================================
 // PROBE: diagnostic report receiver
@@ -227,9 +242,14 @@ app.get('/api/twitch/follows', (req, res) => {
 const { WebSocketServer } = require('ws');
 const wss = new WebSocketServer({ noServer: true, perMessageDeflate: true });
 
-const server = app.listen(PORT, '127.0.0.1', () => {
-  console.log(`Tesla Browser Bypass running on http://127.0.0.1:${PORT}`);
+const server = app.listen(PORT, HOST, () => {
+  console.log(`Tesla Browser Bypass running on http://${HOST}:${PORT}`);
   console.log(`Static files served from: ${PUBLIC_DIR}`);
+  console.log(`Video library: ${video.VIDEO_DIR}`);
+  console.log('Open in the Tesla browser (connected to the phone WiFi):');
+  const addresses = video.lanAddresses();
+  if (!addresses.length) console.log(`  http://<phone-ip>:${PORT}/video/`);
+  addresses.forEach((a) => console.log(`  http://${a.address}:${PORT}/video/  [${a.iface}]`));
 });
 
 server.on('upgrade', (req, socket, head) => {
@@ -237,6 +257,10 @@ server.on('upgrade', (req, socket, head) => {
   if (url.pathname === '/ws/mpeg1') {
     wss.handleUpgrade(req, socket, head, (ws) => {
       wss.emit('connection', ws, req);
+    });
+  } else if (url.pathname === '/ws/video') {
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      video.handleWebSocket(ws, req);
     });
   } else {
     socket.destroy();
