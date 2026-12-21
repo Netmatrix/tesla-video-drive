@@ -11,6 +11,8 @@ const { spawn, execFile } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const VIDEO_DIR = path.resolve(process.env.VIDEO_DIR || path.join(ROOT, 'videos'));
+const FFMPEG = process.env.FFMPEG || 'ffmpeg';
+const FFPROBE = process.env.FFPROBE || 'ffprobe';
 
 const VIDEO_EXTS = new Set([
   '.mp4', '.m4v', '.mov', '.mkv', '.avi', '.webm',
@@ -111,7 +113,7 @@ function registerRoutes(app) {
   app.get('/api/video/meta', function (req, res) {
     const file = resolveVideo(req.query.file);
     if (!file) return res.json({ error: 'Video not found' });
-    execFile('ffprobe', [
+    execFile(FFPROBE, [
       '-v', 'error',
       '-show_entries', 'format=duration:stream=width,height',
       '-of', 'json', file,
@@ -241,7 +243,7 @@ function registerRoutes(app) {
       '-f', 'mp3', '-'
     );
 
-    const ffmpeg = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const ffmpeg = spawn(FFMPEG, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     ffmpeg.stdout.pipe(res);
     ffmpeg.stderr.on('data', function () {});
     ffmpeg.on('exit', function () { try { res.end(); } catch (e) {} });
@@ -280,7 +282,7 @@ function handleWebSocket(ws, req) {
   );
 
   let finished = false;
-  const ffmpeg = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const ffmpeg = spawn(FFMPEG, args, { stdio: ['ignore', 'pipe', 'pipe'] });
 
   ffmpeg.stdout.on('data', function (chunk) {
     if (ws.readyState === 1) ws.send(chunk);

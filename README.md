@@ -59,19 +59,23 @@ Pages:
 ## Requirements
 
 - Node.js 18+
-- ffmpeg (with libmp3lame and mpeg1video support)
-- [yt-dlp](https://github.com/yt-dlp/yt-dlp) (install via `pip install yt-dlp`)
+- ffmpeg + ffprobe (with libmp3lame and mpeg1video support)
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) — **bundled automatically**: if it is not on the PATH, the server downloads the official binary into `bin/` on first start. Manual install (`pip install yt-dlp`) is only a fallback.
 
 ## Installation
 
 ### 1. System dependencies
 
-The server requires **ffmpeg** and **yt-dlp** on your system:
+The server requires **ffmpeg/ffprobe** on your system. **yt-dlp is bundled**: if no system copy is found, the server downloads the official single-file binary for your platform/architecture into `bin/` (git-ignored) on first start — or run it explicitly:
+
+```bash
+npm run setup   # downloads bin/yt-dlp now instead of at first start
+```
 
 ```bash
 # Debian/Ubuntu
 sudo apt install ffmpeg
-pip install yt-dlp
+# pip install yt-dlp        # optional fallback (bundled download is preferred)
 
 # macOS
 brew install ffmpeg yt-dlp
@@ -81,10 +85,10 @@ scoop install ffmpeg yt-dlp
 # or download manually: https://ffmpeg.org / https://github.com/yt-dlp/yt-dlp
 ```
 
-Verify both are available:
+Verify ffmpeg is available (yt-dlp can be checked at `GET /api/health` once the server is running):
 ```bash
 ffmpeg -version | head -1
-yt-dlp --version
+yt-dlp --version   # may be missing on a fresh clone until npm run setup / first start
 ```
 
 ### 2. Node dependencies
@@ -126,7 +130,8 @@ ProxyTimeout 300
 | `TWITCH_CLIENT_ID` | Twitch app client ID |
 | `TWITCH_CLIENT_SECRET` | Twitch app client secret |
 | `TWITCH_REDIRECT_URI` | OAuth redirect URI (default: `http://localhost:8742/api/twitch/callback`) |
-| `YT_DLP` | yt-dlp binary path (default: `yt-dlp`) |
+| `YT_DLP` | yt-dlp binary path (default: bundled `bin/yt-dlp` if present, else `yt-dlp` on PATH; auto-downloaded on first start if neither exists) |
+| `FFMPEG` / `FFPROBE` | ffmpeg/ffprobe binary paths (defaults: `ffmpeg` / `ffprobe` on PATH) |
 | `HOST` | Bind address (default: `0.0.0.0` — required so the car can reach the phone over the hotspot) |
 | `VIDEO_DIR` | Folder with the videos to serve (default: `videos/`, created automatically) |
 
@@ -141,11 +146,12 @@ ProxyTimeout 300
 
 ## API Endpoints
 
-### Probe
+### Probe / health
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `POST` | `/api/probe-report` | Receive browser diagnostic data (JSON body) |
+| `GET` | `/api/health` | Dependency check — yt-dlp/ffmpeg/ffprobe paths + versions, video count |
 
 ### Local video library
 
@@ -233,7 +239,7 @@ Plays any YouTube link (`watch?v=…`, `youtu.be/…`, `shorts/…`, `live/…`)
 
 **Audio**: separate HTTP stream → `ffmpeg` encodes to MP3 → native `<audio>` element
 
-Only YouTube URLs are accepted (everything else is rejected server-side). Resolved stream URLs are cached for 10 minutes, so one Play press costs a single yt-dlp resolution instead of three. Quality presets (360–1080p) match the other players. Requires `yt-dlp` and `ffmpeg` on the server's PATH — or set `YT_DLP` / `FFMPEG` in the environment to non-standard locations. Some ffmpeg builds (notably static binaries) cannot resolve the CDN hostnames at all; in that case the server resolves the host itself and hands ffmpeg the IPv4 address with an explicit `Host:` header (disable with `YT_NO_IP_REWRITE=1`).
+Only YouTube URLs are accepted (everything else is rejected server-side). Resolved stream URLs are cached for 10 minutes, so one Play press costs a single yt-dlp resolution instead of three. Quality presets (360–1080p) match the other players. `ffmpeg` must be on the server's PATH (or set `FFMPEG`); `yt-dlp` is **bundled** — if no system copy exists the server downloads the official binary into `bin/` on first start (or run `npm run setup`), and the same bundled binary serves the Twitch client too. Some ffmpeg builds (notably static binaries) cannot resolve the CDN hostnames at all; in that case the server resolves the host itself and hands ffmpeg the IPv4 address with an explicit `Host:` header (disable with `YT_NO_IP_REWRITE=1`).
 
 ### Why MPEG1?
 

@@ -5,8 +5,8 @@
 // pipeline as the Twitch client, plus a separate MP3 audio stream.
 
 const { execFile, spawn } = require('child_process');
+const ytdlp = require('./ytdlp');
 
-const YT_DLP = process.env.YT_DLP || 'yt-dlp';
 const FFMPEG = process.env.FFMPEG || 'ffmpeg';
 
 // Resolved stream URLs are cached briefly: one Play press normally triggers
@@ -59,11 +59,25 @@ function resolve(url, quality, cb) {
   const cacheKey = url + '|' + h;
   const cached = resolveCache.get(cacheKey);
   if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cb(null, cached.info);
+  // First run on a fresh clone: fetch the bundled yt-dlp before resolving.
+  if (!ytdlp.isAvailable()) {
+    ytdlp.ensureYtDlp().then(function () {
+      resolveNow(url, h, cacheKey, cb);
+    }).catch(function (e) {
+      cb({ error: 'yt-dlp unavailable and bundled download failed: ' + e.message +
+        ' (install it manually or run: npm run setup) ' });
+    });
+    return;
+  }
+  resolveNow(url, h, cacheKey, cb);
+}
+
+function resolveNow(url, h, cacheKey, cb) {
   const height = { 360: 360, 480: 480, 720: 720, 1080: 1080 }[h];
   const format = 'bv*[vcodec^=avc1][height<=' + height + ']+ba[acodec^=mp4a]/' +
     'bv*[height<=' + height + ']+ba/b[height<=' + height + ']/best';
 
-  execFile(YT_DLP, ['-J', '--no-warnings', '--no-playlist', '-f', format, url], {
+  execFile(ytdlp.getPath(), ['-J', '--no-warnings', '--no-playlist', '-f', format, url], {
     timeout: 60000,
     maxBuffer: 12 * 1024 * 1024,
   }, function (err, stdout, stderr) {
