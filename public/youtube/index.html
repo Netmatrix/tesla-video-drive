@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<title>YouTube on Tesla</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;background:#0a0a0f;color:#e0e0e0;padding:8px;font-size:14px}
+h1{font-size:1.2rem;color:#ff0033;text-align:center;margin-bottom:4px}
+.p{background:#0f0f1a;border:1px solid #2a2a3a;border-radius:8px;padding:8px;margin-bottom:6px}
+h2{font-size:.7rem;color:#888;text-transform:uppercase;margin-bottom:4px;letter-spacing:.3px}
+.row{display:flex;gap:4px;align-items:center;margin:3px 0;flex-wrap:wrap}
+.inp{flex:1;padding:9px;background:#050510;border:1px solid #333;border-radius:6px;color:#e0e0e0;font-size:.85rem;min-width:0}
+.inp:focus{outline:none;border-color:#ff0033}
+.btn{padding:9px 14px;border:none;border-radius:6px;font-size:.8rem;font-weight:700;cursor:pointer;background:#c00;color:#fff}
+.btn:active{opacity:.6}
+.btn-sm{padding:4px 8px;font-size:.7rem;background:#333;border:1px solid #555;color:#eee;border-radius:4px;cursor:pointer}
+.btn-r{background:#600}
+.stat{background:#050510;border-left:3px solid #ff0033;padding:5px 8px;border-radius:0 6px 6px 0;font-size:.72rem;min-height:22px;margin-bottom:6px}
+.note{background:#1a0005;border:1px solid #5c0020;color:#fca5a5;border-radius:8px;padding:8px;margin-bottom:6px;font-size:.75rem;line-height:1.4}
+#vc{width:100%;display:block;background:#000;border-radius:6px}
+.ctrl{display:flex;gap:6px;align-items:center;padding:5px 8px;background:rgba(0,0,0,.6);flex-wrap:wrap}
+.ctrl label{font-size:.7rem;color:#888}
+input[type=range]{accent-color:#ff0033}
+#vol{width:100px;height:4px}
+select{background:#050510;border:1px solid #333;color:#e0e0e0;border-radius:4px;padding:3px;font-size:.72rem}
+.mono{font-family:monospace;font-size:.72rem;color:#8ab4f8;word-break:break-all}
+.lbl{font-size:.7rem;color:#0f0;font-weight:600}
+</style>
+</head>
+<body>
+
+<h1>YouTube on Tesla</h1>
+<div class="note" id="note">Paste a YouTube link. Video is decoded by JSMpeg on a canvas so it keeps playing in Drive mode; sound comes from a separate MP3 stream.</div>
+
+<div class="p">
+  <h2>Video link</h2>
+  <div class="row">
+    <input class="inp" id="url" placeholder="https://www.youtube.com/watch?v=..." autocapitalize="off" autocomplete="off" spellcheck="false">
+    <button class="btn" id="play">Play</button>
+  </div>
+  <div class="row">
+    <label style="font-size:.7rem;color:#888">Quality</label>
+    <select id="quality">
+      <option value="360">360p</option>
+      <option value="480">480p</option>
+      <option value="720" selected>720p</option>
+      <option value="1080">1080p</option>
+    </select>
+    <button class="btn btn-sm" id="stop">Stop</button>
+  </div>
+</div>
+
+<div id="playerBox" style="display:none;position:relative;width:100%;background:#000;border-radius:8px;overflow:hidden;margin-bottom:6px">
+  <div style="position:absolute;top:0;left:0;right:0;z-index:10;display:flex;justify-content:space-between;padding:4px 8px;background:rgba(0,0,0,.6);font-size:.7rem">
+    <span id="title" style="color:#fff;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:75%">--</span>
+    <span id="fps" class="lbl">0 FPS</span>
+  </div>
+  <canvas id="vc" width="854" height="480"></canvas>
+  <div class="ctrl">
+    <label>Sound</label>
+    <input type="range" id="vol" min="0" max="100" value="100">
+    <span id="dur" class="mono" style="color:#ccc"></span>
+  </div>
+</div>
+<audio id="au" style="display:none"></audio>
+
+<div class="stat"><span id="st">Ready — requires yt-dlp on the server</span></div>
+
+<script src="/twitch-client/jsmpeg.min.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var canvas = $('vc'), audio = $('au');
+  var player = null, url = null, duration = 0, fpsCount = 0, lastFps = 0;
+
+  function status(t) { $('st').textContent = t; }
+  function fmtTime(s) {
+    s = Math.max(0, Math.floor(s || 0));
+    return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2);
+  }
+
+  function play() {
+    stop();
+    url = $('url').value.trim();
+    if (!url) { status('Paste a YouTube URL'); return; }
+    status('Resolving video...');
+    $('playerBox').style.display = 'block';
+    $('title').textContent = 'Loading...';
+
+    fetch('/api/youtube/info?url=' + encodeURIComponent(url) + '&quality=' + $('quality').value)
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d.error) { status('Error: ' + d.error); $('title').textContent = '--'; return; }
+        duration = d.duration || 0;
+        $('title').textContent = d.title;
+        $('dur').textContent = fmtTime(duration);
+        status('Playing: ' + d.title);
+      })
+      .catch(function () { status('Could not read video info'); });
+
+    var q = $('quality').value;
+    var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    var wsUrl = proto + '//' + location.host + '/ws/youtube?url=' + encodeURIComponent(url) + '&quality=' + q;
+
+    audio.src = '/api/youtube/audio?url=' + encodeURIComponent(url) + '&_=' + Date.now();
+    audio.load();
+    audio.play().catch(function () {});
+
+    fpsCount = 0;
+    lastFps = 0;
+    $('fps').textContent = '0 FPS';
+    player = new JSMpeg.Player(wsUrl, {
+      canvas: canvas, audio: false, streaming: true,
+      maxBufferSize: 2 * 1024 * 1024,
+      pauseWhenHidden: false, preserveDrawingBuffer: true,
+      onVideoDecode: function () {
+        if (!player) return;
+        fpsCount++;
+        var now = Date.now();
+        if (now - lastFps >= 1000) {
+          $('fps').textContent = fpsCount + ' FPS';
+          fpsCount = 0;
+          lastFps = now;
+        }
+      },
+    });
+  }
+
+  function stop() {
+    if (player) { try { player.destroy(); } catch (e) {} player = null; }
+    audio.pause();
+    audio.src = '';
+    url = null;
+    $('playerBox').style.display = 'none';
+  }
+
+  $('play').onclick = play;
+  $('url').onkeydown = function (e) { if (e.key === 'Enter') play(); };
+  $('stop').onclick = function () { stop(); status('Stopped'); };
+  $('vol').oninput = function () { audio.volume = this.value / 100; };
+
+  if (/QtCarBrowser|Tesla/i.test(navigator.userAgent)) {
+    $('note').textContent = 'Tesla browser detected. Do not use while driving.';
+  }
+})();
+</script>
+</body>
+</html>

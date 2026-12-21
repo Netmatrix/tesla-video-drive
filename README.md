@@ -2,7 +2,7 @@
 
 Stream live video in your Tesla while driving — bypassing the Drive Mode browser restriction.
 
-A diagnostic **probe** to map Tesla browser capabilities + a fully-functional **Twitch live stream client** using only what the embedded Chromium provides.
+A diagnostic **probe** to map Tesla browser capabilities, a fully-functional **Twitch live stream client**, and a **local video library** that streams the phone's own video files to the car over the phone's WiFi hotspot — all using only what the embedded Chromium provides.
 
 **Disclaimer**: Watching video while driving is **dangerous and illegal** in most jurisdictions. This project is purely a technical research exercise to explore the limits of Tesla's Drive Mode browser restrictions. Do not use it while operating a vehicle. The author assumes no responsibility for misuse.
 
@@ -40,7 +40,7 @@ This project demonstrates how to work around these limitations using only what t
                     │    Node.js (Express)     │
                     │                         │
                     │  ┌───────────────────┐  │
-                    │  │ yt-dlp → Twitch   │  │
+                    │  │ yt-dlp → Twitch/YouTube   │  │
                     │  │ ffmpeg → MPEG1-TS │──┼──→ WSS
                     │  │ ffmpeg → MP3 audio│──┼──→ HTTP
                     │  └───────────────────┘  │
@@ -53,23 +53,29 @@ Pages:
 |-----|-------------|
 | `/probe/` | Browser capability diagnostic — tests APIs, codecs, WebGL, mic |
 | `/twitch-client/` | Full Twitch client — JSMpeg 30fps, OAuth, audio sync |
+| `/video/` | Local video library — streams the phone's own files to the Tesla over its WiFi hotspot |
+| `/youtube/` | Playback of any YouTube link through the same JSMpeg canvas pipeline (Drive-safe) |
 
 ## Requirements
 
 - Node.js 18+
-- ffmpeg (with libmp3lame and mpeg1video support)
-- [yt-dlp](https://github.com/yt-dlp/yt-dlp) (install via `pip install yt-dlp`)
+- ffmpeg + ffprobe (with libmp3lame and mpeg1video support)
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) — **bundled automatically**: if it is not on the PATH, the server downloads the official binary into `bin/` on first start. Manual install (`pip install yt-dlp`) is only a fallback.
 
 ## Installation
 
 ### 1. System dependencies
 
-The server requires **ffmpeg** and **yt-dlp** on your system:
+The server requires **ffmpeg/ffprobe** on your system. **yt-dlp is bundled**: if no system copy is found, the server downloads the official single-file binary for your platform/architecture into `bin/` (git-ignored) on first start — or run it explicitly:
+
+```bash
+npm run setup   # downloads bin/yt-dlp now instead of at first start
+```
 
 ```bash
 # Debian/Ubuntu
 sudo apt install ffmpeg
-pip install yt-dlp
+# pip install yt-dlp        # optional fallback (bundled download is preferred)
 
 # macOS
 brew install ffmpeg yt-dlp
@@ -79,10 +85,10 @@ scoop install ffmpeg yt-dlp
 # or download manually: https://ffmpeg.org / https://github.com/yt-dlp/yt-dlp
 ```
 
-Verify both are available:
+Verify ffmpeg is available (yt-dlp can be checked at `GET /api/health` once the server is running):
 ```bash
 ffmpeg -version | head -1
-yt-dlp --version
+yt-dlp --version   # may be missing on a fresh clone until npm run setup / first start
 ```
 
 ### 2. Node dependencies
@@ -124,7 +130,10 @@ ProxyTimeout 300
 | `TWITCH_CLIENT_ID` | Twitch app client ID |
 | `TWITCH_CLIENT_SECRET` | Twitch app client secret |
 | `TWITCH_REDIRECT_URI` | OAuth redirect URI (default: `http://localhost:8742/api/twitch/callback`) |
-| `YT_DLP` | yt-dlp binary path (default: `yt-dlp`) |
+| `YT_DLP` | yt-dlp binary path (default: bundled `bin/yt-dlp` if present, else `yt-dlp` on PATH; auto-downloaded on first start if neither exists) |
+| `FFMPEG` / `FFPROBE` | ffmpeg/ffprobe binary paths (defaults: `ffmpeg` / `ffprobe` on PATH) |
+| `HOST` | Bind address (default: `0.0.0.0` — required so the car can reach the phone over the hotspot) |
+| `VIDEO_DIR` | Folder with the videos to serve (default: `videos/`, created automatically) |
 
 ### Setting up Twitch OAuth
 
@@ -137,11 +146,32 @@ ProxyTimeout 300
 
 ## API Endpoints
 
-### Probe
+### Probe / health
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `POST` | `/api/probe-report` | Receive browser diagnostic data (JSON body) |
+| `GET` | `/api/health` | Dependency check — yt-dlp/ffmpeg/ffprobe paths + versions, video count |
+
+### Local video library
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/videos` | List video files in `VIDEO_DIR` |
+| `GET` | `/api/network` | LAN addresses + port to open in the Tesla browser |
+| `GET` | `/api/video/meta?file=X` | Duration/resolution of a file (ffprobe) |
+| `WS` | `/ws/video?file=X&quality=720&start=0` | MPEG1-TS video stream via WebSocket |
+| `GET` | `/api/video/audio?file=X&start=0` | MP3 audio companion stream |
+| `GET` | `/api/video/file?file=X` | Raw file with HTTP Range support (native `<video>` mode) |
+| `POST` | `/api/video/upload` | Upload a video from the phone browser into `VIDEO_DIR` (raw body, `X-File-Name` header) |
+
+### YouTube
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/youtube/info?url=X&quality=720` | Title and duration of a YouTube link (resolved with yt-dlp) |
+| `WS` | `/ws/youtube?url=X&quality=720` | MPEG1-TS video stream via WebSocket (30 FPS canvas) |
+| `GET` | `/api/youtube/audio?url=X` | MP3 audio companion stream |
 
 ### Twitch
 
@@ -182,6 +212,34 @@ Uses a two-pipe architecture to bypass the `<video>` restriction:
 **Audio**: Separate HTTP stream → `ffmpeg` encodes to low-bitrate MP3 → native `<audio>` element (Tesla doesn't block audio)
 
 The video waits for audio to start playing before launching, then compensates for the audio endpoint's ~5s buffer delay by seeking forward.
+
+### Video Library (`/video/`)
+
+Serves video files stored on the phone (default `videos/`, configurable with `VIDEO_DIR`) to the Tesla browser over the WiFi hotspot the phone shares with the car.
+
+**Setup:**
+
+1. Put your videos (`.mp4`, `.mkv`, `.avi`, `.mov`, `.webm`, …) in `videos/` on the phone.
+2. Start the phone's WiFi hotspot and connect the Tesla to it.
+3. Run `npm start` on the phone (Termux or similar — the server binds `0.0.0.0`, so it is reachable from the hotspot network).
+4. The startup log prints the exact URL, e.g. `http://192.168.43.1:8742/video/`. Open it in the Tesla browser. The same URL is shown on the `/video/` page under **Open on the Tesla**.
+
+**Playback modes:**
+
+- **Canvas mode (default, Drive-safe):** `ffmpeg` transcodes the local file to MPEG1-TS at 30fps → WebSocket → JSMpeg decodes to a `<canvas>`; a separate MP3 stream feeds a native `<audio>` element for sound. This avoids the `<video>` element that Tesla pauses in Drive mode. Supports play/pause, seeking, quality (360–1080p) and volume.
+- **Native mode (Park only):** the raw file is served with HTTP Range support into a normal `<video>` element with native controls. Simpler and higher quality, but does not work while driving.
+
+If the car cannot reach the phone, check that the hotspot does not have **AP/client isolation** enabled (it blocks devices on the same hotspot from talking to each other) and that port `8742` is not firewalled.
+
+### YouTube (`/youtube/`)
+
+Plays any YouTube link (`watch?v=…`, `youtu.be/…`, `shorts/…`, `live/…`) through the same Drive-safe pipeline as the Twitch client:
+
+**Video**: `yt-dlp` resolves the page into direct DASH stream URLs → `ffmpeg` encodes to MPEG1-TS at 30fps → WebSocket → **JSMpeg** → canvas
+
+**Audio**: separate HTTP stream → `ffmpeg` encodes to MP3 → native `<audio>` element
+
+Only YouTube URLs are accepted (everything else is rejected server-side). Resolved stream URLs are cached for 10 minutes, so one Play press costs a single yt-dlp resolution instead of three. Quality presets (360–1080p) match the other players. `ffmpeg` must be on the server's PATH (or set `FFMPEG`); `yt-dlp` is **bundled** — if no system copy exists the server downloads the official binary into `bin/` on first start (or run `npm run setup`), and the same bundled binary serves the Twitch client too. Some ffmpeg builds (notably static binaries) cannot resolve the CDN hostnames at all; in that case the server resolves the host itself and hands ffmpeg the IPv4 address with an explicit `Host:` header (disable with `YT_NO_IP_REWRITE=1`).
 
 ### Why MPEG1?
 

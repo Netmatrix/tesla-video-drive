@@ -4,7 +4,8 @@
   "description": "Bypass Tesla Drive Mode browser video restrictions — Probe + Twitch Client",
   "main": "server/server.js",
   "scripts": {
-    "start": "node server/server.js"
+    "start": "node server/server.js",
+    "setup": "node scripts/ensure-ytdlp.js"
   },
   "dependencies": {
     "express": "^4.18.2",

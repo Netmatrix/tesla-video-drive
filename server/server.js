@@ -2,10 +2,20 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 
+const video = require('./video');
+const youtube = require('./youtube');
+const ytdlp = require('./ytdlp');
+
 const app = express();
 const PORT = process.env.PORT || 8742;
+const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
-const YT_DLP = process.env.YT_DLP || 'yt-dlp';
+const FFMPEG = process.env.FFMPEG || 'ffmpeg';
+const FFPROBE = process.env.FFPROBE || 'ffprobe';
+
+// Resolved at call time so the bundled bin/yt-dlp is picked up as soon as
+// the background download finishes (see server/ytdlp.js).
+function ytDlpCmd() { return '"' + ytdlp.getPath() + '"'; }
 
 // Twitch OAuth
 const TWITCH_CLIENT_ID = process.env.TWITCH_CLIENT_ID || '';
@@ -16,7 +26,48 @@ if (!fs.existsSync(PUBLIC_DIR)) {
   fs.mkdirSync(PUBLIC_DIR, { recursive: true });
 }
 
+// Allow the Tesla browser (different origin/IP on the hotspot) to call the API.
+app.use(function (req, res, next) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type, X-File-Name');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
+
 app.use(express.static(PUBLIC_DIR));
+
+// Local video library (served to the car over the phone's WiFi hotspot)
+video.registerRoutes(app);
+// YouTube playback through the same canvas/audio pipeline
+youtube.registerRoutes(app);
+
+// ============================================================
+// HEALTH: dependency check (open this on the phone/Tesla to diagnose)
+// ============================================================
+function binVersion(cmd, cb) {
+  const { execFile } = require('child_process');
+  // ffmpeg/ffprobe use a single dash (-version); --version is an error there.
+  execFile(cmd, ['-version'], { timeout: 8000 }, function (err, stdout) {
+    if (err) return cb(null);
+    cb(String((stdout || '').split('\n')[0] || '').trim() || null);
+  });
+}
+app.get('/api/health', (req, res) => {
+  let pending = 3;
+  const out = {
+    ok: true,
+    port: Number(PORT),
+    ytdlp: { available: ytdlp.isAvailable(), path: ytdlp.getPath(), version: null },
+    ffmpeg: { path: FFMPEG, version: null },
+    ffprobe: { path: FFPROBE, version: null },
+    videos: video.listVideos().length,
+  };
+  function done() { if (--pending === 0) res.json(out); }
+  ytdlp.version(function (v) { out.ytdlp.version = v; if (v) out.ytdlp.available = true; done(); });
+  binVersion(FFMPEG, function (v) { out.ffmpeg.version = v; done(); });
+  binVersion(FFPROBE, function (v) { out.ffprobe.version = v; done(); });
+});
 
 // ============================================================
 // PROBE: diagnostic report receiver
@@ -39,7 +90,7 @@ app.get('/api/twitch/live', (req, res) => {
   var ch = (req.query.channel || '').replace(/[^a-zA-Z0-9_]/g, '');
   if (!ch) return res.json({ live: false, error: 'Missing channel' });
   const { exec } = require('child_process');
-  exec(`${YT_DLP} --format 'best[height<=720]' -g 'https://www.twitch.tv/${ch}'`, {
+  exec(`${ytDlpCmd()} --format 'best[height<=720]' -g 'https://www.twitch.tv/${ch}'`, {
     timeout: 15000,
   }, (err, stdout) => {
     var live = !err && stdout && stdout.trim().length > 0;
@@ -56,7 +107,7 @@ app.get('/api/twitch/status', (req, res) => {
   if (!channel) return res.json({ error: 'Missing channel' });
   try {
     const out = execSync(
-      `${YT_DLP} --print "%(title)s|%(view_count)s" "https://www.twitch.tv/${channel}"`,
+      `${ytDlpCmd()} --print "%(title)s|%(view_count)s" "https://www.twitch.tv/${channel}"`,
       { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] }
     ).toString().trim();
     const parts = out.split('|');
@@ -84,7 +135,7 @@ app.get('/api/live-audio', (req, res) => {
   });
   try {
     const streamUrl = execSync(
-      `${YT_DLP} -g --format "best[height<=720]" "https://www.twitch.tv/${channel}"`,
+      `${ytDlpCmd()} -g --format "best[height<=720]" "https://www.twitch.tv/${channel}"`,
       { timeout: 20000 }
     ).toString().trim().split('\n')[0];
     if (streamUrl && streamUrl.startsWith('http')) {
@@ -227,9 +278,24 @@ app.get('/api/twitch/follows', (req, res) => {
 const { WebSocketServer } = require('ws');
 const wss = new WebSocketServer({ noServer: true, perMessageDeflate: true });
 
-const server = app.listen(PORT, '127.0.0.1', () => {
-  console.log(`Tesla Browser Bypass running on http://127.0.0.1:${PORT}`);
+const server = app.listen(PORT, HOST, () => {
+  console.log(`Tesla Browser Bypass running on http://${HOST}:${PORT}`);
   console.log(`Static files served from: ${PUBLIC_DIR}`);
+  console.log(`Video library: ${video.VIDEO_DIR}`);
+  console.log('Open in the Tesla browser (connected to the phone WiFi):');
+  const addresses = video.lanAddresses();
+  if (!addresses.length) console.log(`  http://<phone-ip>:${PORT}/video/`);
+  addresses.forEach((a) => console.log(`  http://${a.address}:${PORT}/video/  [${a.iface}]`));
+  addresses.forEach((a) => console.log(`  http://${a.address}:${PORT}/youtube/  [${a.iface}] (YouTube)`));
+  console.log(`Health/deps check: http://<phone-ip>:${PORT}/api/health`);
+  if (ytdlp.isAvailable()) {
+    ytdlp.version((v) => console.log(`yt-dlp: ${v || 'found'} [${ytdlp.getPath()}]`));
+  } else {
+    console.log('yt-dlp: not found — downloading bundled binary in the background (or run: npm run setup)');
+    ytdlp.ensureYtDlp()
+      .then((p) => console.log(`yt-dlp bundled ready: ${p}`))
+      .catch((e) => console.warn(`[yt-dlp] Bundled download failed: ${e.message} — install manually (pip install yt-dlp) or set YT_DLP`));
+  }
 });
 
 server.on('upgrade', (req, socket, head) => {
@@ -237,6 +303,14 @@ server.on('upgrade', (req, socket, head) => {
   if (url.pathname === '/ws/mpeg1') {
     wss.handleUpgrade(req, socket, head, (ws) => {
       wss.emit('connection', ws, req);
+    });
+  } else if (url.pathname === '/ws/video') {
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      video.handleWebSocket(ws, req);
+    });
+  } else if (url.pathname === '/ws/youtube') {
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      youtube.handleWebSocket(ws, req);
     });
   } else {
     socket.destroy();
@@ -270,7 +344,7 @@ function streamMpeg1(ws, channelOrUrl, scale) {
   } else {
     var channel = channelOrUrl.replace(/[^a-zA-Z0-9_]/g, '');
     ws.send(JSON.stringify({ type: 'status', message: 'Resolving ' + channel + '...' }));
-    var cmd = `${YT_DLP} --format "best[height<=720]" -g "https://www.twitch.tv/${channel}"`;
+    var cmd = `${ytDlpCmd()} --format "best[height<=720]" -g "https://www.twitch.tv/${channel}"`;
     exec(cmd, { timeout: 20000, maxBuffer: 1024 * 1024 }, (err, stdout) => {
       if (err || !stdout || !stdout.trim()) {
         ws.send(JSON.stringify({ type: 'error', message: 'Channel offline or not found' }));
