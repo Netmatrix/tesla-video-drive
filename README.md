@@ -55,6 +55,7 @@ Pages:
 | `/twitch-client/` | Full Twitch client — JSMpeg 30fps, OAuth, audio sync |
 | `/video/` | Local video library — streams the phone's own files to the Tesla over its WiFi hotspot |
 | `/youtube/` | Playback of any YouTube link through the same JSMpeg canvas pipeline (Drive-safe) |
+| `/play/` | WebCodecs player — H.264 → canvas via `VideoDecoder` (needs HTTPS), JSMpeg fallback on plain HTTP |
 
 ## Requirements
 
@@ -163,6 +164,7 @@ ProxyTimeout 300
 | `WS` | `/ws/video?file=X&quality=720&start=0` | MPEG1-TS video stream via WebSocket |
 | `GET` | `/api/video/audio?file=X&start=0` | MP3 audio companion stream |
 | `GET` | `/api/video/file?file=X` | Raw file with HTTP Range support (native `<video>` mode) |
+| `GET` | `/api/video/fmp4?file=X&quality=720&start=0` | Fragmented-MP4 H.264 stream for the WebCodecs player (remux when already H.264, else transcode) |
 | `POST` | `/api/video/upload` | Upload a video from the phone browser into `VIDEO_DIR` (raw body, `X-File-Name` header) |
 
 ### YouTube
@@ -172,6 +174,7 @@ ProxyTimeout 300
 | `GET` | `/api/youtube/info?url=X&quality=720` | Title and duration of a YouTube link (resolved with yt-dlp) |
 | `WS` | `/ws/youtube?url=X&quality=720` | MPEG1-TS video stream via WebSocket (30 FPS canvas) |
 | `GET` | `/api/youtube/audio?url=X` | MP3 audio companion stream |
+| `GET` | `/api/youtube/fmp4?url=X&quality=720` | Fragmented-MP4 H.264 stream for the WebCodecs player |
 
 ### Twitch
 
@@ -240,6 +243,21 @@ Plays any YouTube link (`watch?v=…`, `youtu.be/…`, `shorts/…`, `live/…`)
 **Audio**: separate HTTP stream → `ffmpeg` encodes to MP3 → native `<audio>` element
 
 Only YouTube URLs are accepted (everything else is rejected server-side). Resolved stream URLs are cached for 10 minutes, so one Play press costs a single yt-dlp resolution instead of three. Quality presets (360–1080p) match the other players. `ffmpeg` must be on the server's PATH (or set `FFMPEG`); `yt-dlp` is **bundled** — if no system copy exists the server downloads the official binary into `bin/` on first start (or run `npm run setup`), and the same bundled binary serves the Twitch client too. Some ffmpeg builds (notably static binaries) cannot resolve the CDN hostnames at all; in that case the server resolves the host itself and hands ffmpeg the IPv4 address with an explicit `Host:` header (disable with `YT_NO_IP_REWRITE=1`).
+
+### WebCodecs Player (`/play/`)
+
+On recent Tesla software (2026.14.1+ ships Chromium 140), the browser exposes **WebCodecs**. This page uses it when available:
+
+**Video**: server remuxes (copies) H.264 to fragmented MP4 — transcoding to H.264 only when the source is not already H.264 at/below the chosen height → browser demuxes with mp4box.js → `VideoDecoder` → `<canvas>` (no `<video>` element, Drive-safe, up to 1080p)
+
+**Audio**: the same separate MP3 stream as the other players → native `<audio>`
+
+Two hard limitations, both shown on the page's diagnostics box:
+
+- WebCodecs requires a **secure context (HTTPS or localhost)**. Over a plain-HTTP hotspot IP it is unavailable, and the player automatically falls back to the JSMpeg MPEG-1 path (exactly like the Twitch/YouTube pages). To use the H.264 path in the car, expose this server behind an HTTPS tunnel/domain.
+- The demux/decode is Chromium-only (the Tesla browser qualifies; desktop Firefox/Safari do not).
+
+Run `/probe/` first: `VideoDecoder` + `isSecureContext` rows tell you which path your car/browser will take.
 
 ### Why MPEG1?
 

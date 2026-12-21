@@ -5,6 +5,7 @@ const fs = require('fs');
 const video = require('./video');
 const youtube = require('./youtube');
 const ytdlp = require('./ytdlp');
+const fmp4 = require('./fmp4');
 
 const app = express();
 const PORT = process.env.PORT || 8742;
@@ -41,6 +42,8 @@ app.use(express.static(PUBLIC_DIR));
 video.registerRoutes(app);
 // YouTube playback through the same canvas/audio pipeline
 youtube.registerRoutes(app);
+// Fragmented-MP4 streams for the WebCodecs player (/play/)
+fmp4.registerRoutes(app);
 
 // ============================================================
 // HEALTH: dependency check (open this on the phone/Tesla to diagnose)

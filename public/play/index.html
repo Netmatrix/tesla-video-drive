@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<title>Player — WebCodecs / JSMpeg</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;background:#0a0a0f;color:#e0e0e0;padding:8px;font-size:14px}
+h1{font-size:1.2rem;color:#00d4ff;text-align:center;margin-bottom:4px}
+.p{background:#0f0f1a;border:1px solid #2a2a3a;border-radius:8px;padding:8px;margin-bottom:6px}
+h2{font-size:.7rem;color:#888;text-transform:uppercase;margin-bottom:4px;letter-spacing:.3px}
+.note{background:#001a26;border:1px solid #00405c;color:#7dd3fc;border-radius:8px;padding:8px;margin-bottom:6px;font-size:.75rem;line-height:1.4}
+.mono{font-family:monospace;font-size:.72rem;color:#8ab4f8;white-space:pre-wrap;word-break:break-all;line-height:1.5}
+.ok{color:#4ade80}.no{color:#f87171}
+.row{display:flex;gap:4px;align-items:center;margin:3px 0;flex-wrap:wrap}
+.inp{flex:1;padding:9px;background:#050510;border:1px solid #333;border-radius:6px;color:#e0e0e0;font-size:.85rem;min-width:0}
+.btn{padding:9px 14px;border:none;border-radius:6px;font-size:.8rem;font-weight:700;cursor:pointer;background:#00508a;color:#fff}
+.btn:active{opacity:.6}
+.btn-sm{padding:5px 9px;font-size:.72rem;background:#333;border:1px solid #555;color:#eee;border-radius:4px;cursor:pointer}
+.btn-r{background:#600}
+.file{display:flex;align-items:center;gap:8px;padding:10px 8px;border-radius:6px;margin:3px 0;border:1px solid #2a2a3a;cursor:pointer;background:#0a0a14}
+.file:active{transform:scale(.98)}
+.file.cur{border-color:#00d4ff}
+.file .fn{flex:1;font-size:.85rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file .fs{font-size:.7rem;color:#888;flex-shrink:0}
+.empty{color:#555;text-align:center;padding:14px;font-size:.8rem}
+.stat{background:#050510;border-left:3px solid #00d4ff;padding:5px 8px;border-radius:0 6px 6px 0;font-size:.72rem;min-height:22px;margin-bottom:6px}
+#vc{width:100%;display:block;background:#000;border-radius:6px}
+.ctrl{display:flex;gap:6px;align-items:center;padding:5px 8px;background:rgba(0,0,0,.6);flex-wrap:wrap}
+.ctrl label{font-size:.7rem;color:#888}
+input[type=range]{accent-color:#00d4ff}
+#vol{width:100px;height:4px}
+select{background:#050510;border:1px solid #333;color:#e0e0e0;border-radius:4px;padding:3px;font-size:.72rem}
+.lbl{font-size:.7rem;color:#0f0;font-weight:600}
+</style>
+</head>
+<body>
+
+<h1>Player</h1>
+<div class="note" id="modeNote">Detecting WebCodecs support…</div>
+
+<div class="p">
+  <h2>Browser diagnostics</h2>
+  <div id="diag" class="mono">checking…</div>
+</div>
+
+<div id="playerBox" style="display:none;position:relative;width:100%;background:#000;border-radius:8px;overflow:hidden;margin-bottom:6px">
+  <div style="position:absolute;top:0;left:0;right:0;z-index:10;display:flex;justify-content:space-between;padding:4px 8px;background:rgba(0,0,0,.6);font-size:.7rem">
+    <span id="now" style="color:#00d4ff;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:65%">--</span>
+    <span><span id="engine" style="color:#fff;font-weight:600">—</span> <span id="fps" class="lbl">0 FPS</span></span>
+  </div>
+  <canvas id="vc" width="854" height="480"></canvas>
+  <div class="ctrl">
+    <label>Sound</label>
+    <input type="range" id="vol" min="0" max="100" value="100">
+    <label>Quality</label>
+    <select id="quality">
+      <option value="360">360p</option>
+      <option value="480">480p</option>
+      <option value="720" selected>720p</option>
+      <option value="1080">1080p</option>
+    </select>
+    <button class="btn-sm btn-r" id="btnStop">Stop</button>
+  </div>
+</div>
+<audio id="va" style="display:none"></audio>
+
+<div class="p">
+  <h2>YouTube link</h2>
+  <div class="row">
+    <input class="inp" id="ytUrl" placeholder="https://www.youtube.com/watch?v=..." autocapitalize="off" autocomplete="off" spellcheck="false">
+    <button class="btn" id="ytPlay">Play</button>
+  </div>
+</div>
+
+<div class="p">
+  <h2>Videos on the phone</h2>
+  <div class="row"><button class="btn btn-sm" id="refresh" style="flex:1">Refresh list</button></div>
+  <div id="list"><div class="empty">Loading…</div></div>
+</div>
+
+<div class="stat"><span id="st">Ready</span></div>
+
+<script src="/twitch-client/jsmpeg.min.js"></script>
+<script src="/vendor/mp4box.all.min.js"></script>
+<script src="/shared/webcodecs.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var canvas = $('vc'), audio = $('va');
+  var wcHandle = null, jsPlayer = null;
+  var curKind = null, curValue = null;
+  var frames = 0, lastFpsT = 0;
+  var wcOkPromise = null;
+
+  function status(t) { $('st').textContent = t; }
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function fmtSize(b) {
+    b = b || 0;
+    if (b > 1073741824) return (b / 1073741824).toFixed(1) + ' GB';
+    if (b > 1048576) return (b / 1048576).toFixed(1) + ' MB';
+    return Math.round(b / 1024) + ' KB';
+  }
+  function yn(b) { return b ? '<span class="ok">YES</span>' : '<span class="no">NO</span>'; }
+
+  function probeWebCodecs() {
+    if (wcOkPromise) return wcOkPromise;
+    var s = TM3WebCodecs.rawSupport();
+    wcOkPromise = TM3WebCodecs.supported()
+      ? TM3WebCodecs.probeConfig(1280, 720)
+      : Promise.resolve(false);
+    wcOkPromise.then(function (cfgOk) {
+      $('diag').innerHTML =
+        'Secure context (HTTPS/localhost): ' + yn(s.isSecureContext) + '\n' +
+        'VideoDecoder: ' + yn(s.hasVideoDecoder) + '\n' +
+        'EncodedVideoChunk: ' + yn(s.hasEncodedVideoChunk) + '\n' +
+        'MP4Box demuxer: ' + yn(s.hasMP4Box) + '\n' +
+        'H.264 config (1280x720): ' + yn(cfgOk);
+      $('modeNote').textContent = cfgOk
+        ? 'WebCodecs available — H.264 will be decoded to canvas (1080p path, remuxed fMP4).'
+        : 'WebCodecs unavailable here (needs HTTPS + a Chromium with VideoDecoder). Falling back to the JSMpeg MPEG-1 canvas — works over plain HTTP.';
+    });
+    return wcOkPromise;
+  }
+
+  function tickFps() {
+    frames++;
+    var now = Date.now();
+    if (now - lastFpsT >= 1000) {
+      $('fps').textContent = frames + ' FPS';
+      frames = 0;
+      lastFpsT = now;
+    }
+  }
+
+  function startAudio(kind, value) {
+    audio.pause();
+    audio.src = kind === 'local'
+      ? '/api/video/audio?file=' + encodeURIComponent(value) + '&_=' + Date.now()
+      : '/api/youtube/audio?url=' + encodeURIComponent(value) + '&_=' + Date.now();
+    audio.load();
+    audio.play().catch(function () {});
+  }
+
+  function startJsmpeg(kind, value, title) {
+    canvas.width = 854;
+    canvas.height = 480;
+    $('engine').textContent = 'JSMpeg';
+    var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    var wsUrl = kind === 'local'
+      ? proto + '//' + location.host + '/ws/video?file=' + encodeURIComponent(value) + '&quality=' + $('quality').value
+      : proto + '//' + location.host + '/ws/youtube?url=' + encodeURIComponent(value) + '&quality=' + $('quality').value;
+    status('JSMpeg: ' + title);
+    jsPlayer = new JSMpeg.Player(wsUrl, {
+      canvas: canvas, audio: false, streaming: true,
+      maxBufferSize: 2 * 1024 * 1024,
+      pauseWhenHidden: false, preserveDrawingBuffer: true,
+      onVideoDecode: function () { if (jsPlayer) tickFps(); },
+    });
+  }
+
+  function startWebCodecs(kind, value, title) {
+    $('engine').textContent = 'WebCodecs';
+    var framesBefore = frames;
+    var gotFrame = false;
+    var url = kind === 'local'
+      ? '/api/video/fmp4?file=' + encodeURIComponent(value) + '&quality=' + $('quality').value
+      : '/api/youtube/fmp4?url=' + encodeURIComponent(value) + '&quality=' + $('quality').value;
+    status('WebCodecs (remuxed H.264): ' + title);
+    wcHandle = TM3WebCodecs.play(url, canvas, {
+      onFrame: function () { gotFrame = true; tickFps(); },
+      onReady: function () { status('WebCodecs playing: ' + title); },
+      onError: function (e) {
+        if (!gotFrame && curKind === kind) {
+          status('WebCodecs failed (' + e.message + ') — falling back to JSMpeg');
+          stopAll(false);
+          startAudio(kind, value);
+          startJsmpeg(kind, value, title);
+        } else {
+          status('WebCodecs error: ' + e.message);
+        }
+      },
+    });
+  }
+
+  function play(kind, value, title) {
+    stopAll(true);
+    curKind = kind;
+    curValue = value;
+    $('playerBox').style.display = 'block';
+    $('now').textContent = title;
+    frames = 0; lastFpsT = Date.now();
+    $('fps').textContent = '0 FPS';
+    renderList();
+    probeWebCodecs().then(function (ok) {
+      if (curKind !== kind) return; // user stopped/changed meanwhile
+      startAudio(kind, value);
+      if (ok) startWebCodecs(kind, value, title);
+      else startJsmpeg(kind, value, title);
+    });
+  }
+
+  function stopAll(clearCur) {
+    if (wcHandle) { try { wcHandle.stop(); } catch (e) {} wcHandle = null; }
+    if (jsPlayer) { try { jsPlayer.destroy(); } catch (e) {} jsPlayer = null; }
+    audio.pause();
+    audio.src = '';
+    if (clearCur) { /* keep cur for render highlight handled by caller */ }
+  }
+
+  function loadList() {
+    fetch('/api/videos').then(function (r) { return r.json(); }).then(function (d) {
+      renderList(d.videos || []);
+    }).catch(function () { $('list').innerHTML = '<div class="empty">Could not load library</div>'; });
+  }
+
+  var cachedItems = [];
+  function renderList(items) {
+    if (items) cachedItems = items;
+    var list = $('list');
+    if (!cachedItems.length) {
+      list.innerHTML = '<div class="empty">No videos found. Use the Video Library page to upload/link files.</div>';
+      return;
+    }
+    var h = '';
+    for (var i = 0; i < cachedItems.length; i++) {
+      var f = cachedItems[i];
+      var cur = (curKind === 'local' && curValue === f.name) ? ' cur' : '';
+      h += '<div class="file' + cur + '" data-i="' + i + '"><span class="fn">' + esc(f.name) +
+        '</span><span class="fs">' + fmtSize(f.size) + '</span></div>';
+    }
+    list.innerHTML = h;
+    [].forEach.call(list.querySelectorAll('.file'), function (el) {
+      el.onclick = function () {
+        var f = cachedItems[+this.dataset.i];
+        play('local', f.name, f.name);
+      };
+    });
+  }
+
+  $('ytPlay').onclick = function () {
+    var u = $('ytUrl').value.trim();
+    if (!u) { status('Paste a YouTube URL'); return; }
+    play('youtube', u, u);
+  };
+  $('ytUrl').onkeydown = function (e) { if (e.key === 'Enter') $('ytPlay').click(); };
+  $('btnStop').onclick = function () {
+    stopAll(true);
+    curKind = null; curValue = null;
+    $('playerBox').style.display = 'none';
+    renderList();
+    status('Stopped');
+  };
+  $('quality').onchange = function () {
+    if (curKind && curValue) play(curKind, curValue, $('now').textContent);
+  };
+  $('vol').oninput = function () { audio.volume = this.value / 100; };
+  $('refresh').onclick = loadList;
+
+  probeWebCodecs();
+  loadList();
+})();
+</script>
+</body>
+</html>

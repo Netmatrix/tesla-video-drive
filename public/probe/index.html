@@ -115,6 +115,7 @@ var apisList = [
   ['requestVideoFrameCallback', typeof HTMLVideoElement !== 'undefined' && typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function'],
   ['createImageBitmap', typeof createImageBitmap !== 'undefined'],
   ['RTCRtpScriptTransform (insertable streams)', typeof RTCRtpScriptTransform !== 'undefined'],
+  ['isSecureContext (HTTPS/localhost)', !!window.isSecureContext],
 ];
 var apiHtml = '';
 for (var i = 0; i < apisList.length; i++) {

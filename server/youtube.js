@@ -94,7 +94,13 @@ function resolveNow(url, h, cacheKey, cb) {
       const info = {
         title: d.title || 'YouTube',
         duration: d.duration || 0,
-        video: { url: vf.url, headers: headerString(vf.http_headers || d.http_headers) },
+        video: {
+          url: vf.url,
+          headers: headerString(vf.http_headers || d.http_headers),
+          vcodec: vf.vcodec || '',
+          height: vf.height || 0,
+          width: vf.width || 0,
+        },
         audio: af ? { url: af.url, headers: headerString(af.http_headers || d.http_headers) } : null,
       };
       resolveCache.set(cacheKey, { info: info, at: Date.now() });
@@ -200,4 +206,10 @@ function handleWebSocket(ws, req) {
   });
 }
 
-module.exports = { registerRoutes: registerRoutes, handleWebSocket: handleWebSocket, normalizeUrl: normalizeUrl };
+module.exports = {
+  registerRoutes: registerRoutes,
+  handleWebSocket: handleWebSocket,
+  normalizeUrl: normalizeUrl,
+  resolveStream: resolve,
+  withResolvedHost: withResolvedHost,
+};
